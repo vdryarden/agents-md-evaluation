@@ -61,6 +61,10 @@ All 16 were checked on 2026-10-11: each reference solution scores 1 and the do-n
 
 The images add up to about 13 GB compressed and pull from Docker Hub, whose anonymous limit (100 pulls an hour per IP) can stall a fresh machine; `docker login` raises it. Real repos with full test files make trials much longer and costlier than the toy task, so estimate cost before a paid run.
 
+## Code-structure pilot
+
+`structure-pilot/` asks a different question: does the layout of the code itself (many small modules in one flat package vs a few large modules in a deep tree) change how well an agent works? It builds one project in both layouts from the same source, with 8 behaviour-worded tasks graded only through the CLI. See [structure-pilot/README.md](structure-pilot/README.md).
+
 ## Reading the results
 
 - Run at least 3 attempts per task. Agents are noisy, and a single run can mislead.

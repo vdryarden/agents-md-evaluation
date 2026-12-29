@@ -1,0 +1,3 @@
+[nested.cancellation]
+module = "stockroom/domain/sales/orders/lifecycle.py"
+after = "fulfillment"

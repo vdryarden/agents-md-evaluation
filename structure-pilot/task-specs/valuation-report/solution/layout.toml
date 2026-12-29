@@ -1,0 +1,2 @@
+[nested.report_valuation]
+module = "stockroom/reporting/reports.py"

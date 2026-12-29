@@ -1,0 +1,2 @@
+[nested.stock_history]
+module = "stockroom/domain/inventory/inventory.py"

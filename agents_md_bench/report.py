@@ -2,7 +2,8 @@
 
     python -m agents_md_bench.report jobs/pilot [more job dirs] --baseline none --csv results.csv
 
-For each variant: success rate, mean adherence, mean cost and tokens, and the
+For each variant: success rate, mean adherence, the share of regression tests
+still passing (tasks whose grader reports one), mean cost and tokens, and the
 paired difference from the baseline variant on the same tasks, with a 95%
 bootstrap interval over tasks. Writes per-trial rows to --csv and the summary
 table (Markdown) to stdout or --out.
@@ -49,6 +50,7 @@ def load_rows(job_dirs: list[Path]) -> list[dict]:
                     "reward": rewards.get("reward", rewards.get("correct")),
                     "correct": rewards.get("correct", rewards.get("reward")),
                     "adherence": rewards.get("adherence"),
+                    "regression": rewards.get("regression"),
                     "cost_usd": agent_result.get("cost_usd"),
                     "input_tokens": agent_result.get("n_input_tokens"),
                     "output_tokens": agent_result.get("n_output_tokens"),
@@ -103,8 +105,8 @@ def summarize(rows: list[dict], baseline: str) -> str:
 
     lines = [
         "| agent | model | variant | trials | errors | success | Δ success vs "
-        f"{baseline} (95% CI) | adherence | Δ adherence | cost $ | out tokens | agent s |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        f"{baseline} (95% CI) | adherence | Δ adherence | regression | cost $ | out tokens | agent s |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for (agent, model, variant), grp in sorted(groups.items()):
         base = groups.get((agent, model, baseline), [])
@@ -130,6 +132,7 @@ def summarize(rows: list[dict], baseline: str) -> str:
                     d_success,
                     _fmt(_mean(adherence.values()), True),
                     d_adh,
+                    _fmt(_mean(_per_task(grp, "regression").values()), True),
                     _fmt(_mean(r["cost_usd"] for r in grp), digits=3),
                     _fmt(_mean(r["output_tokens"] for r in grp), digits=0),
                     _fmt(_mean(r["agent_seconds"] for r in grp), digits=0),

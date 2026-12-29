@@ -1,0 +1,3 @@
+kind = "bug"
+difficulty = "medium"
+description = "Sales tax is charged on line amounts before discounts."

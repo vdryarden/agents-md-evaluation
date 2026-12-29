@@ -1,0 +1,3 @@
+kind = "feature"
+difficulty = "medium"
+description = "Add an order cancel command that releases reserved stock."

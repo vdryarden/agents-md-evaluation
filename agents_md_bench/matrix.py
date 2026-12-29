@@ -7,6 +7,8 @@
         -k 3 -n 4 --name pilot
 
 --tasks is a folder of local tasks or a manifest from benchmarks/ (registry tasks).
+--label NAME skips instruction files entirely and records NAME as the variant, for
+experiments where the repo differs instead (see structure-pilot/README.md).
 Each *.md file in --variants becomes a variant named after its stem; a "none"
 variant (no instruction file at all) is added unless --no-baseline is passed.
 The job config is written to <jobs-dir>/<name>.yaml, then `harbor run -c` runs it.
@@ -30,12 +32,18 @@ AGENTS = {
 
 
 def build_config(args: argparse.Namespace) -> dict:
-    variant_files = sorted(Path(args.variants).glob("*.md"))
-    if args.only:
-        variant_files = [v for v in variant_files if v.stem in args.only]
-    variants: list[tuple[str, Path | None]] = [(v.stem, v.resolve()) for v in variant_files]
-    if not args.no_baseline:
-        variants.insert(0, ("none", None))
+    variants: list[tuple[str, Path | None]]
+    if args.label:
+        # The tasks themselves are the variable (e.g. structure-pilot/tasks/<layout>),
+        # so run with no instruction file and record the label as the variant.
+        variants = [(args.label, None)]
+    else:
+        variant_files = sorted(Path(args.variants).glob("*.md"))
+        if args.only:
+            variant_files = [v for v in variant_files if v.stem in args.only]
+        variants = [(v.stem, v.resolve()) for v in variant_files]
+        if not args.no_baseline:
+            variants.insert(0, ("none", None))
     if not variants:
         sys.exit(f"no variants found in {args.variants}")
 
@@ -83,6 +91,11 @@ def main() -> None:
     parser.add_argument("--variants", default="variants", help="directory of instruction files (*.md)")
     parser.add_argument("--only", nargs="*", help="variant stems to include (default: all)")
     parser.add_argument("--no-baseline", action="store_true", help="skip the no-file baseline")
+    parser.add_argument(
+        "--label",
+        help="run with no instruction file and record this as the variant name "
+        "(for task sets that differ in the repo itself, like structure-pilot/tasks/flat)",
+    )
     parser.add_argument(
         "--agent", action="append", required=True,
         help="AGENT=MODEL, AGENT is claude-code, codex, nop or an import path; repeatable",

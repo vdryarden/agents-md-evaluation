@@ -1,0 +1,3 @@
+kind = "bug"
+difficulty = "easy"
+description = "Product CSV import breaks on quoted fields that the export writes."
