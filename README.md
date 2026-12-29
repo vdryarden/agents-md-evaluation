@@ -61,6 +61,12 @@ All 16 were checked on 2026-10-11: each reference solution scores 1 and the do-n
 
 The images add up to about 13 GB compressed and pull from Docker Hub, whose anonymous limit (100 pulls an hour per IP) can stall a fresh machine; `docker login` raises it. Real repos with full test files make trials much longer and costlier than the toy task, so estimate cost before a paid run.
 
+## Running on GitHub Actions
+
+`.github/workflows/benchmark.yml` runs the matrix on a GitHub runner, for when there is no local machine with Docker. Add the repository secret `CLAUDE_API_KEY` (a Claude subscription token from `claude setup-token`) under Settings > Secrets and variables > Actions, then start **benchmark** from the Actions tab with "Run workflow". The defaults run one trial: the textkit task, the `textkit-conventions` variant, one attempt. Change the inputs for bigger runs; results are uploaded as a workflow artifact and the report table goes in the run summary.
+
+The token goes to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. `agents_md_bench/usage_guard.py` reads the token's usage windows (5-hour and weekly) before the run and every 2 minutes during it, and stops the run once any window reaches `max_usage` (default 85%). It refuses to start if usage can't be read. It reads the endpoint behind Claude Code's /usage screen, which isn't publicly documented, so check the raw reply it prints in the first run's log. A job on GitHub's hosted runners can last at most 6 hours, so split long runs.
+
 ## Reading the results
 
 - Run at least 3 attempts per task. Agents are noisy, and a single run can mislead.
