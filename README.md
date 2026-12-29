@@ -67,6 +67,10 @@ The images add up to about 13 GB compressed and pull from Docker Hub, whose anon
 
 The token goes to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. `agents_md_bench/usage_guard.py` reads the token's usage windows (5-hour and weekly) before the run and every 2 minutes during it, and stops the run once any window reaches `max_usage` (default 85%). It refuses to start if usage can't be read. It reads the endpoint behind Claude Code's /usage screen, which isn't publicly documented, so check the raw reply it prints in the first run's log. A job on GitHub's hosted runners can last at most 6 hours, so split long runs.
 
+## Code-structure pilot
+
+`structure-pilot/` asks a different question: does the layout of the code itself (many small modules in one flat package vs a few large modules in a deep tree) change how well an agent works? It builds one project in both layouts from the same source, with 8 behaviour-worded tasks graded only through the CLI. See [structure-pilot/README.md](structure-pilot/README.md).
+
 ## Reading the results
 
 - Run at least 3 attempts per task. Agents are noisy, and a single run can mislead.

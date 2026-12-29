@@ -1,0 +1,3 @@
+kind = "feature"
+difficulty = "medium"
+description = "Add a per-SKU stock history command built from the event log."

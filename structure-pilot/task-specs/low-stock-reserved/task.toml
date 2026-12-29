@@ -1,0 +1,3 @@
+kind = "bug"
+difficulty = "easy"
+description = "Low-stock report ignores stock reserved for open orders."

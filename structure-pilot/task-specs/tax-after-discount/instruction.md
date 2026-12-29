@@ -1,0 +1,3 @@
+We're overcharging sales tax on discounted orders. A silver-tier customer in California buying 4 mugs at 12.50 pays tax on the full 50.00, even though their 5% tier discount brings the goods down to 47.50. The same happens with promotion codes.
+
+Tax must be charged on what the customer actually pays for the goods: for each line, the line's amount minus that line's share of the order's discounts (the `discount` already shown on each line of a quote). Keep the rest as it is: the rate still depends on the customer's region and the line's tax class, each line's tax is still rounded half-up to the cent, the order's `tax` is the sum of the lines' tax, and shipping is not taxed. Orders without discounts must come out exactly as before.

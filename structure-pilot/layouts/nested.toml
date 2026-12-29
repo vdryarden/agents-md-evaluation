@@ -1,0 +1,39 @@
+# Nested layout: few large modules in a deep package tree.
+# Units are concatenated in the order listed; each module's doc becomes its docstring.
+# Repo tests for a module's units are merged into tests/<package path>/test_<module>.py.
+
+[modules."stockroom/core/foundation.py"]
+doc = "Foundation: errors, money, rounding, time, dates, identifiers and input validation."
+units = ["errors", "currency", "money", "rounding", "clock", "dates", "ids", "validation", "regions"]
+
+[modules."stockroom/core/persistence/store.py"]
+doc = "The store document: its schema, upgrades, file I/O and the event log."
+units = ["store_schema", "store_io", "events"]
+
+[modules."stockroom/domain/catalog/catalog.py"]
+doc = "The product catalog: tax classes, categories, products and CSV import/export."
+units = ["tax_classes", "categories", "products", "product_csv"]
+
+[modules."stockroom/domain/inventory/inventory.py"]
+doc = "Inventory: warehouses, stock levels, stock movements and reservations."
+units = ["warehouses", "stock_levels", "stock_moves", "reservations"]
+
+[modules."stockroom/domain/sales/accounts.py"]
+doc = "Customers, loyalty tiers and promotion codes."
+units = ["tiers", "customers", "promotions", "promo_rules"]
+
+[modules."stockroom/domain/sales/pricing/engine.py"]
+doc = "Pricing engine: tax, shipping, order lines, quotes and the pricing of an order."
+units = ["tax_rates", "tax", "shipping_carriers", "shipping", "order_lines", "quote", "pricing"]
+
+[modules."stockroom/domain/sales/orders/lifecycle.py"]
+doc = "Order lifecycle: statuses, creating and looking up orders, and fulfillment."
+units = ["order_status", "orders", "fulfillment"]
+
+[modules."stockroom/reporting/reports.py"]
+doc = "Reports: low stock and sales."
+units = ["report_low_stock", "report_sales"]
+
+[modules."stockroom/interface/cli/app.py"]
+doc = "The command-line interface: output, tables, every command, the parser and the entry point."
+units = ["output", "table_format", "cli_catalog", "cli_accounts", "cli_stock", "cli_orders", "cli_reports", "cli_parser", "cli"]

@@ -1,0 +1,3 @@
+Moving our catalog between stores doesn't work for every product. We export with `stockroom product export -o products.csv` and import that file into another store with `stockroom product import products.csv`, but products whose name contains a comma (like `Mug, large`) or a double quote (like `The "best" tea`) come back as errors in the import result instead of being added.
+
+Please fix it so that importing a file written by `product export` adds every product exactly as it was exported (same SKU, name, price, weight, category and tax class), including names with commas, double quotes or both. Ordinary CSV files with quoted fields, as spreadsheet programs write them, should import too. Rows that are actually invalid should still be reported in `errors` as before.
