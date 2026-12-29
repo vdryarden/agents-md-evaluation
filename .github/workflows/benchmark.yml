@@ -1,0 +1,111 @@
+name: benchmark
+
+# Runs the benchmark on a GitHub runner. Start it from the Actions tab
+# ("benchmark" > "Run workflow"). The defaults are one trial: the textkit task,
+# one variant, one attempt, no baseline.
+#
+# Needs the repository secret CLAUDE_API_KEY: a Claude subscription token
+# (`claude setup-token`). The usage guard checks the token's 5-hour and weekly
+# windows before the run and every 2 minutes during it, and stops the run once
+# any window reaches max_usage percent.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: "Task folder or benchmarks/*.json manifest"
+        default: tasks
+      variants:
+        description: "Variant stems to run, space-separated (empty = all in variants/)"
+        default: textkit-conventions
+      baseline:
+        description: "Also run the no-file baseline"
+        type: boolean
+        default: false
+      model:
+        description: "Claude Code model"
+        default: anthropic/claude-sonnet-5-6
+      attempts:
+        description: "Attempts per task and variant"
+        default: "1"
+      concurrency:
+        description: "Trials at once"
+        default: "1"
+      max_usage:
+        description: "Stop at this percent of any usage window"
+        default: "85"
+      extra_args:
+        description: "Extra matrix.py options, e.g. --ak max_turns=50"
+        default: ""
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_API_KEY }}
+      CLAUDE_FORCE_OAUTH: "1"
+      USAGE_GUARD_RAW: "1"
+      NAME: run-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -e .
+
+      - name: Check the secret
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::Add the repository secret CLAUDE_API_KEY (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - name: Check usage before starting
+        run: python -m agents_md_bench.usage_guard check --max "${{ inputs.max_usage }}"
+
+      - name: Run
+        env:
+          TASKS: ${{ inputs.tasks }}
+          VARIANTS: ${{ inputs.variants }}
+          BASELINE: ${{ inputs.baseline }}
+          MODEL: ${{ inputs.model }}
+          ATTEMPTS: ${{ inputs.attempts }}
+          CONC: ${{ inputs.concurrency }}
+          EXTRA: ${{ inputs.extra_args }}
+        run: |
+          args=(--tasks "$TASKS" --agent "claude-code=$MODEL" -k "$ATTEMPTS" -n "$CONC" --name "$NAME")
+          if [ -n "$VARIANTS" ]; then args+=(--only $VARIANTS); fi
+          if [ "$BASELINE" != "true" ]; then args+=(--no-baseline); fi
+          # shellcheck disable=SC2206
+          args+=($EXTRA)
+          python -m agents_md_bench.usage_guard watch --max "${{ inputs.max_usage }}" --every 120 -- \
+            python -m agents_md_bench.matrix "${args[@]}"
+
+      - name: Report
+        if: always()
+        run: |
+          if [ -d "jobs/$NAME" ]; then
+            python -m agents_md_bench.report "jobs/$NAME" --csv "jobs/$NAME.csv" --out "jobs/$NAME.md" || true
+            [ -f "jobs/$NAME.md" ] && cat "jobs/$NAME.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python -m agents_md_bench.usage_guard check --max 101 || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: jobs/
+          if-no-files-found: warn
+          retention-days: 30
