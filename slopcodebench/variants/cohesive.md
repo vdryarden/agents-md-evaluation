@@ -1,0 +1,2 @@
+Keep the project in a few cohesive modules: the entry file plus at most a handful of modules beside it, each owning one whole feature. Don't create helper packages or many small util files; when you need a helper, write it as a private function in the module that uses it.
+Every time you write code, extend the existing modules and functions in place, and test the program as a whole through its command line or API rather than testing each helper on its own.
