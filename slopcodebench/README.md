@@ -27,7 +27,7 @@ Per checkpoint, from the saved `/app` snapshot (`report.py`): source files, line
 From the Actions tab, run **slopcodebench**:
 
 - `mode=smoke` costs no Claude usage: every reference solution should pass every checkpoint, and the do-nothing agent should fail.
-- `mode=run` runs Claude Code per variant under the usage guard (`max_usage`, default 85% of any window). Start with one problem and one attempt to see what a trial costs, then size the run. Each variant runs over every problem before the next variant starts.
+- `mode=run` runs Claude Code per variant under the usage guard (`max_usage`, default 85% of any window). Start with one problem and one attempt to see what a trial costs, then size the run. Problems run one at a time, with every variant of a problem before the next problem, so a run stopped by the cap still leaves complete pairs. A trial stopped mid-run still counts the checkpoints it finished.
 
 Locally, with Docker:
 

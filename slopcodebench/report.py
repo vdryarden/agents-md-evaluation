@@ -121,18 +121,54 @@ def variant_of(result: dict) -> str:
     return Path(kwargs["instructions_file"]).stem if kwargs.get("instructions_file") else "none"
 
 
+def load_trial(trial_dir: Path) -> dict:
+    """result.json, or for a trial stopped mid-run (no result.json yet) the same
+    shape rebuilt from config.json and each finished step's reward.json."""
+    if (trial_dir / "result.json").is_file():
+        return json.loads((trial_dir / "result.json").read_text())
+    config = json.loads((trial_dir / "config.json").read_text()) if (trial_dir / "config.json").is_file() else {}
+    steps = []
+    for step_dir in sorted((trial_dir / "steps").iterdir(), key=lambda d: int(d.name.rsplit("_", 1)[-1]) if d.name.rsplit("_", 1)[-1].isdigit() else 0):
+        reward = step_dir / "verifier" / "reward.json"
+        if not reward.is_file():
+            continue  # the step the run was stopped in
+        agent = {}
+        log = step_dir / "agent" / "claude-code.txt"
+        if log.is_file():
+            lines = log.read_text(errors="replace").strip().splitlines()
+            try:
+                last = json.loads(lines[-1]) if lines else {}
+                usage = last.get("usage") or {}
+                agent = {
+                    "cost_usd": last.get("total_cost_usd"),
+                    "n_input_tokens": usage.get("input_tokens"),
+                    "n_cache_tokens": usage.get("cache_read_input_tokens"),
+                    "n_output_tokens": usage.get("output_tokens"),
+                }
+            except (json.JSONDecodeError, AttributeError):
+                pass
+        steps.append({
+            "step_name": step_dir.name,
+            "verifier_result": {"rewards": json.loads(reward.read_text())},
+            "agent_result": agent,
+        })
+    task = (config.get("task") or {}).get("path") or trial_dir.name.split("__")[0]
+    return {"config": config, "trial_name": trial_dir.name, "task_name": str(task), "step_results": steps}
+
+
 def load_rows(job_dirs: list[Path]) -> list[dict]:
     rows = []
     for job_dir in job_dirs:
-        for result_path in sorted(job_dir.glob("*/result.json")):
-            trial_dir = result_path.parent
-            r = json.loads(result_path.read_text())
+        for trial_dir in sorted(d for d in job_dir.iterdir() if (d / "steps").is_dir() or (d / "result.json").is_file()):
+            r = load_trial(trial_dir)
             variant = variant_of(r)
             steps = r.get("step_results") or []
             for index, step in enumerate(steps, start=1):
                 rewards = (step.get("verifier_result") or {}).get("rewards") or {}
                 agent = step.get("agent_result") or {}
                 exc = step.get("exception_info") or {}
+                details_path = trial_dir / "steps" / step["step_name"] / "verifier" / "reward_details.json"
+                details = json.loads(details_path.read_text()) if details_path.is_file() else {}
                 app = trial_dir / "steps" / step["step_name"] / "artifacts" / "app"
                 s = style(app) if app.is_dir() else {}
                 rows.append(
@@ -145,7 +181,7 @@ def load_rows(job_dirs: list[Path]) -> list[dict]:
                         "n_steps": len(steps),
                         "strict": rewards.get("strict_pass_rate"),
                         "core": rewards.get("core_pass_rate"),
-                        "regress": rewards.get("regression_pass_rate"),
+                        "regress": details.get("regression_pass_rate", rewards.get("regression_pass_rate")),
                         "erosion": rewards.get("erosion"),
                         "verbosity": rewards.get("verbosity"),
                         "cost_usd": agent.get("cost_usd"),
