@@ -1,0 +1,145 @@
+name: structure-pilot
+
+# Runs the code-structure pilot (structure-pilot/, flat vs nested layout of the
+# same project). Start it from the Actions tab.
+#
+#   mode=smoke  No Claude usage. Builds the 16 tasks, runs each task's reference
+#               solution (should score 1) and the do-nothing agent (should score 0).
+#   mode=run    Runs Claude Code on both layouts under the usage guard, then the
+#               paired report (flat vs nested). Needs the CLAUDE_API_KEY secret.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "smoke (free check of the tasks) or run (Claude Code)"
+        type: choice
+        options: [smoke, run]
+        default: smoke
+      model:
+        description: "Claude Code model (mode=run)"
+        default: anthropic/claude-sonnet-5-6
+      attempts:
+        description: "Attempts per task and layout (mode=run)"
+        default: "3"
+      concurrency:
+        description: "Trials at once"
+        default: "2"
+      max_usage:
+        description: "Stop at this percent of any usage window (mode=run)"
+        default: "85"
+      extra_args:
+        description: "Extra matrix.py options, e.g. --ak max_turns=50"
+        default: ""
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_API_KEY }}
+      CLAUDE_FORCE_OAUTH: "1"
+      USAGE_GUARD_RAW: "1"
+      PYTHONPATH: ${{ github.workspace }}
+      CONC: ${{ inputs.concurrency }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -e .
+
+      - name: Build the tasks
+        run: python structure-pilot/build.py
+
+      - name: Smoke test (reference solutions and do-nothing agent)
+        if: inputs.mode == 'smoke'
+        run: |
+          for layout in flat nested; do
+            for task in structure-pilot/tasks/$layout/*/; do
+              task=${task%/}
+              harbor run -p "$task" -y -o jobs --job-name "smoke-solution-$layout-$(basename "$task")" \
+                -a agents_md_bench.agents:ScriptWithInstructions --ak "script=$task/solution/solve.sh" || true
+            done
+            python -m agents_md_bench.matrix --tasks "structure-pilot/tasks/$layout" --label "$layout" \
+              --agent nop -k 1 -n "$CONC" --name "smoke-nop-$layout" || true
+          done
+          python - <<'PY'
+          import os, sys
+          from pathlib import Path
+          from agents_md_bench.report import load_rows
+          jobs = [p for p in Path("jobs").iterdir() if p.is_dir() and p.name.startswith("smoke-")]
+          rows = load_rows(jobs)
+          lines = ["| check | task | reward | regression | ok |", "|---|---|---|---|---|"]
+          bad = 0
+          for r in sorted(rows, key=lambda r: (r["job"], r["task"] or "")):
+              want = 0 if "nop" in r["job"] else 1
+              ok = r["reward"] is not None and float(r["reward"]) == want
+              bad += not ok
+              lines.append(f"| {r['job']} | {r['task']} | {r['reward']} | {r.get('regression')} | {'yes' if ok else 'NO'} |")
+          expected = 32
+          if len(rows) != expected:
+              lines.append(f"\n{len(rows)} trials found, expected {expected}.")
+              bad += 1
+          text = "\n".join(lines)
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## Smoke test\n\n" + text + "\n")
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Check the secret and usage
+        if: inputs.mode == 'run'
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::Add the repository secret CLAUDE_API_KEY (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          python -m agents_md_bench.usage_guard check --max "${{ inputs.max_usage }}"
+
+      - name: Run Claude Code on both layouts
+        if: inputs.mode == 'run'
+        env:
+          MODEL: ${{ inputs.model }}
+          ATTEMPTS: ${{ inputs.attempts }}
+          EXTRA: ${{ inputs.extra_args }}
+        run: |
+          # One guarded script for both layouts, so the cap covers the whole run.
+          cat > /tmp/pilot.sh <<'SH'
+          set -e
+          for layout in flat nested; do
+            # shellcheck disable=SC2086
+            python -m agents_md_bench.matrix --tasks "structure-pilot/tasks/$layout" --label "$layout" \
+              --agent "claude-code=$MODEL" -k "$ATTEMPTS" -n "$CONC" --name "structure-$layout" $EXTRA
+          done
+          SH
+          python -m agents_md_bench.usage_guard watch --max "${{ inputs.max_usage }}" --every 120 -- bash /tmp/pilot.sh
+
+      - name: Report
+        if: always() && inputs.mode == 'run'
+        run: |
+          dirs=(); for d in jobs/structure-flat jobs/structure-nested; do [ -d "$d" ] && dirs+=("$d"); done
+          if [ ${#dirs[@]} -gt 0 ]; then
+            python -m agents_md_bench.report "${dirs[@]}" --baseline nested --csv jobs/structure.csv --out jobs/structure.md || true
+            [ -f jobs/structure.md ] && cat jobs/structure.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python -m agents_md_bench.usage_guard check --max 101 || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: structure-pilot-${{ inputs.mode }}-${{ github.run_id }}
+          path: jobs/
+          if-no-files-found: warn
+          retention-days: 30
