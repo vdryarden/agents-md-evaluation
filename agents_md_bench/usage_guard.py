@@ -5,7 +5,9 @@
 
 Reads the token from CLAUDE_CODE_OAUTH_TOKEN and asks the endpoint behind Claude
 Code's /usage screen (api.anthropic.com/api/oauth/usage) how much of each window
-(5-hour, weekly, per-model weekly) is used. That endpoint is not publicly
+(5-hour, weekly, per-model weekly) is used. Tokens from `claude setup-token` may
+not be allowed to read it; then a 1-token request is sent instead and its
+anthropic-ratelimit-unified-*-utilization reply headers are read. That endpoint is not publicly
 documented and its shape has changed, so every number labelled utilization or
 percent anywhere in the reply is read, and the highest one counts.
 
@@ -31,6 +33,9 @@ import urllib.error
 import urllib.request
 
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+MESSAGES_URL = "https://api.anthropic.com/v1/messages"
+PROBE_MODEL = os.environ.get("USAGE_GUARD_PROBE_MODEL", "claude-haiku-5-5")
+HEADER_PREFIX = "anthropic-ratelimit-unified-"
 KEYS = ("utilization", "percent", "used_percent", "percentage")
 
 
@@ -46,6 +51,57 @@ def fetch_usage(token: str, timeout: float = 20) -> dict:
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
+
+
+def probe_headers(token: str, timeout: float = 30) -> dict[str, float]:
+    """Fallback: a 1-token request, then the unified rate-limit headers on its reply.
+
+    Those headers (anthropic-ratelimit-unified-5h-utilization, -7d-utilization, ...)
+    carry utilization as a fraction, so they are turned into percent here.
+    """
+    body = json.dumps({
+        "model": PROBE_MODEL,
+        "max_tokens": 1,
+        "system": "You are Claude Code, Anthropic's official CLI for Claude.",
+        "messages": [{"role": "user", "content": "hi"}],
+    }).encode()
+    req = urllib.request.Request(
+        MESSAGES_URL,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "anthropic-version": "2023-06-01",
+            "anthropic-beta": "oauth-2025-04-20",
+            "Content-Type": "application/json",
+            "User-Agent": "agents-md-bench-usage-guard",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            headers = resp.headers
+    except urllib.error.HTTPError as e:
+        headers = e.headers  # a 429 still says which window is full
+        if e.code != 429:
+            raise
+    found: dict[str, float] = {}
+    for name, value in headers.items():
+        name = name.lower()
+        if name.startswith(HEADER_PREFIX) and name.endswith("-utilization"):
+            try:
+                found["header:" + name[len(HEADER_PREFIX):-len("-utilization")]] = float(value) * 100
+            except ValueError:
+                pass
+    if os.environ.get("USAGE_GUARD_RAW"):
+        shown = {k: v for k, v in headers.items() if k.lower().startswith("anthropic-ratelimit")}
+        print("usage-guard rate-limit headers: " + json.dumps(shown), flush=True)
+    return found
+
+
+def token_kind(token: str) -> str:
+    for prefix, kind in (("sk-ant-oat", "subscription (OAuth) token"), ("sk-ant-api", "API key")):
+        if token.startswith(prefix):
+            return kind
+    return "unrecognised token format"
 
 
 def windows(data: object, path: str = "") -> dict[str, float]:
@@ -67,16 +123,31 @@ def windows(data: object, path: str = "") -> dict[str, float]:
 def read(token: str) -> tuple[float | None, dict[str, float], str]:
     try:
         data = fetch_usage(token)
-    except urllib.error.HTTPError as e:
-        return None, {}, f"HTTP {e.code} from usage endpoint"
-    except Exception as e:  # network, JSON
-        return None, {}, f"{type(e).__name__}: {e}"
+    except Exception as e:  # HTTP error, network, JSON
+        err = f"usage endpoint: {describe(e)}"
+        try:
+            found = probe_headers(token)
+        except Exception as e2:
+            return None, {}, f"{err}; probe request: {describe(e2)}"
+        if not found:
+            return None, {}, f"{err}; probe reply had no {HEADER_PREFIX}*-utilization headers"
+        return max(found.values()), found, ""
     if os.environ.get("USAGE_GUARD_RAW"):
         print("usage-guard raw reply: " + json.dumps(data)[:2000], flush=True)
     found = windows(data)
     if not found:
         return None, {}, "no utilization fields in reply: " + json.dumps(data)[:500]
     return max(found.values()), found, ""
+
+
+def describe(e: Exception) -> str:
+    if isinstance(e, urllib.error.HTTPError):
+        try:
+            body = e.read().decode(errors="replace")[:300]
+        except Exception:
+            body = ""
+        return f"HTTP {e.code} {body}".strip()
+    return f"{type(e).__name__}: {e}"
 
 
 def report(found: dict[str, float]) -> str:
@@ -165,6 +236,7 @@ def main() -> None:
     token = (os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or "").strip()
     if not token:
         sys.exit("usage-guard: CLAUDE_CODE_OAUTH_TOKEN is not set")
+    print(f"usage-guard: secret looks like a {token_kind(token)}", flush=True)
     sys.exit(cmd_check(args, token) if args.cmd == "check" else cmd_watch(args, token))
 
 
