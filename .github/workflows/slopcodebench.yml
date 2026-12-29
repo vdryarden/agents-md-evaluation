@@ -10,8 +10,6 @@ name: slopcodebench
 #               report (tests passed, erosion, and whether each run kept its style).
 
 on:
-  push:  # TEMP: smoke test on the branch before merge
-    branches: [claude/project-thread-60soeo]
   workflow_dispatch:
     inputs:
       mode:
@@ -57,8 +55,8 @@ jobs:
       CLAUDE_FORCE_OAUTH: "1"
       USAGE_GUARD_RAW: "1"
       PYTHONPATH: ${{ github.workspace }}
-      CONC: ${{ inputs.concurrency || '2' }}
-      PROBLEMS: ${{ github.event_name == 'push' && 'datagate forge execution_server circuit_eval' || inputs.problems }}
+      CONC: ${{ inputs.concurrency }}
+      PROBLEMS: ${{ inputs.problems }}
       TASKS: slopcodebench/tasks/scb
     steps:
       - uses: actions/checkout@v4
@@ -75,7 +73,7 @@ jobs:
         run: python slopcodebench/build.py $PROBLEMS
 
       - name: Smoke test (reference solutions and do-nothing agent)
-        if: (inputs.mode || 'smoke') == 'smoke'
+        if: inputs.mode == 'smoke'
         run: |
           harbor run -p "$TASKS" -a oracle -n "$CONC" -y -o jobs --job-name smoke-oracle || true
           python -m agents_md_bench.matrix --tasks "$TASKS" --label nop \
@@ -95,7 +93,7 @@ jobs:
           for (job, _), r in sorted(last.items()):
               strict = float(r["strict"] or 0)
               want_pass = job == "smoke-oracle"
-              ok = (strict == 1.0 and r["step"] == r["n_steps"]) if want_pass else strict == 0.0
+              ok = (strict == 1.0 and r["step"] == r["n_steps"]) if want_pass else strict < 0.1  # a few error-case tests pass on an empty /app
               bad += not ok
               seen[job] += 1
               lines.append(f"| {job} | {r['problem']} | {r['step']}/{r['n_steps']} | {strict:.2f} | {'yes' if ok else 'NO'} |")
@@ -159,7 +157,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: slopcodebench-${{ inputs.mode || 'smoke' }}-${{ github.run_id }}
+          name: slopcodebench-${{ inputs.mode }}-${{ github.run_id }}
           path: jobs/
           if-no-files-found: warn
           retention-days: 30
