@@ -71,6 +71,10 @@ The token goes to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. `agents_md_bench/usa
 
 `structure-pilot/` asks a different question: does the layout of the code itself (many small modules in one flat package vs a few large modules in a deep tree) change how well an agent works? It builds one project in both layouts from the same source, with 8 behaviour-worded tasks graded only through the CLI. See [structure-pilot/README.md](structure-pilot/README.md).
 
+## SlopCodeBench: code style over a growing project
+
+`slopcodebench/` runs [SlopCodeBench](https://arxiv.org/abs/2603.24755) problems, where the agent builds a program from scratch and extends its own code over 6 to 8 checkpoints, once with an instruction file asking for a flat style (many small tested packages in `isolated_utils/`) and once asking for a few cohesive modules. It reports tests passed per checkpoint, code erosion, and whether each run kept its style. See [slopcodebench/README.md](slopcodebench/README.md).
+
 ## Reading the results
 
 - Run at least 3 attempts per task. Agents are noisy, and a single run can mislead.

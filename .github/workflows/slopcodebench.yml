@@ -1,0 +1,163 @@
+name: slopcodebench
+
+# Runs SlopCodeBench problems (slopcodebench/, multi-checkpoint tasks where the
+# agent keeps extending its own code) once per instruction-file variant in
+# slopcodebench/variants/. Start it from the Actions tab.
+#
+#   mode=smoke  No Claude usage. Runs each problem's reference solution (every
+#               checkpoint should pass) and the do-nothing agent (should fail).
+#   mode=run    Runs Claude Code per variant under the usage guard, then the
+#               report (tests passed, erosion, and whether each run kept its style).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "smoke (free check of the tasks) or run (Claude Code)"
+        type: choice
+        options: [smoke, run]
+        default: smoke
+      problems:
+        description: "Problems, space-separated (empty: build.py's defaults)"
+        default: "datagate"
+      variants:
+        description: "Variants from slopcodebench/variants, space-separated; add none for no file"
+        default: "flat cohesive"
+      model:
+        description: "Claude Code model (mode=run)"
+        default: anthropic/claude-sonnet-5-6
+      attempts:
+        description: "Attempts per problem and variant (mode=run)"
+        default: "1"
+      concurrency:
+        description: "Trials at once"
+        default: "2"
+      max_usage:
+        description: "Stop at this percent of any usage window (mode=run)"
+        default: "85"
+      extra_args:
+        description: "Extra matrix.py options, e.g. --ak max_turns=200"
+        default: ""
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_API_KEY }}
+      CLAUDE_FORCE_OAUTH: "1"
+      USAGE_GUARD_RAW: "1"
+      PYTHONPATH: ${{ github.workspace }}
+      CONC: ${{ inputs.concurrency }}
+      PROBLEMS: ${{ inputs.problems }}
+      TASKS: slopcodebench/tasks/scb
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -e . pyyaml uv  # the converter runs uvx
+
+      - name: Build the tasks
+        # shellcheck disable=SC2086
+        run: python slopcodebench/build.py $PROBLEMS
+
+      - name: Smoke test (reference solutions and do-nothing agent)
+        if: inputs.mode == 'smoke'
+        run: |
+          harbor run -p "$TASKS" -a oracle -n "$CONC" -y -o jobs --job-name smoke-oracle || true
+          python -m agents_md_bench.matrix --tasks "$TASKS" --label nop \
+            --agent nop -k 1 -n "$CONC" --name smoke-nop || true
+          python slopcodebench/report.py jobs/smoke-oracle jobs/smoke-nop --csv jobs/smoke.csv --out jobs/smoke.md || true
+          python - <<'PY'
+          import csv, os, sys
+          from collections import defaultdict
+          rows = list(csv.DictReader(open("jobs/smoke.csv"))) if os.path.exists("jobs/smoke.csv") else []
+          last = {}
+          for r in rows:
+              key = (r["job"], r["trial"])
+              if key not in last or int(r["step"]) > int(last[key]["step"]):
+                  last[key] = r
+          lines = ["| check | problem | steps run | strict, last step | ok |", "|---|---|---|---|---|"]
+          bad, seen = 0, defaultdict(int)
+          for (job, _), r in sorted(last.items()):
+              strict = float(r["strict"] or 0)
+              want_pass = job == "smoke-oracle"
+              ok = (strict == 1.0 and r["step"] == r["n_steps"]) if want_pass else strict < 0.1  # a few error-case tests pass on an empty /app
+              bad += not ok
+              seen[job] += 1
+              lines.append(f"| {job} | {r['problem']} | {r['step']}/{r['n_steps']} | {strict:.2f} | {'yes' if ok else 'NO'} |")
+          n = len(os.listdir(os.environ["TASKS"]))
+          for job in ("smoke-oracle", "smoke-nop"):
+              if seen[job] != n:
+                  lines.append(f"\n{job}: {seen[job]} trials found, expected {n}.")
+                  bad += 1
+          text = "\n".join(lines)
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## Smoke test\n\n" + text + "\n")
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Check the secret and usage
+        if: inputs.mode == 'run'
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::Add the repository secret CLAUDE_API_KEY (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          python -m agents_md_bench.usage_guard check --max "${{ inputs.max_usage }}"
+
+      - name: Run Claude Code per variant
+        if: inputs.mode == 'run'
+        env:
+          MODEL: ${{ inputs.model }}
+          ATTEMPTS: ${{ inputs.attempts }}
+          VARIANTS: ${{ inputs.variants }}
+          EXTRA: ${{ inputs.extra_args }}
+        run: |
+          # One guarded script for every variant, so the cap covers the whole run.
+          # Variants run in turn, each over every problem. "none" runs with no file.
+          cat > /tmp/scb.sh <<'SH'
+          set -e
+          for v in $VARIANTS; do
+            if [ "$v" = none ]; then
+              sel=(--only __none__)  # no file matches, so only the baseline runs
+            else
+              sel=(--only "$v" --no-baseline)
+            fi
+            # shellcheck disable=SC2086
+            python -m agents_md_bench.matrix --tasks "$TASKS" --variants slopcodebench/variants "${sel[@]}" \
+              --agent "claude-code=$MODEL" -k "$ATTEMPTS" -n "$CONC" --name "scb-$v" $EXTRA
+          done
+          SH
+          python -m agents_md_bench.usage_guard watch --max "${{ inputs.max_usage }}" --every 120 -- bash /tmp/scb.sh
+
+      - name: Report
+        if: always() && inputs.mode == 'run'
+        run: |
+          dirs=(); for d in jobs/scb-*/; do [ -d "$d" ] && dirs+=("${d%/}"); done
+          if [ ${#dirs[@]} -gt 0 ]; then
+            python slopcodebench/report.py "${dirs[@]}" --csv jobs/scb.csv --out jobs/scb.md || true
+            [ -f jobs/scb.md ] && { echo "## SlopCodeBench"; echo; cat jobs/scb.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python -m agents_md_bench.usage_guard check --max 101 || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slopcodebench-${{ inputs.mode }}-${{ github.run_id }}
+          path: jobs/
+          if-no-files-found: warn
+          retention-days: 30
