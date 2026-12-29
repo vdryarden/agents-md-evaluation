@@ -127,18 +127,24 @@ jobs:
           EXTRA: ${{ inputs.extra_args }}
         run: |
           # One guarded script for every variant, so the cap covers the whole run.
-          # Variants run in turn, each over every problem. "none" runs with no file.
           cat > /tmp/scb.sh <<'SH'
-          set -e
-          for v in $VARIANTS; do
-            if [ "$v" = none ]; then
-              sel=(--only __none__)  # no file matches, so only the baseline runs
-            else
-              sel=(--only "$v" --no-baseline)
-            fi
-            # shellcheck disable=SC2086
-            python -m agents_md_bench.matrix --tasks "$TASKS" --variants slopcodebench/variants "${sel[@]}" \
-              --agent "claude-code=$MODEL" -k "$ATTEMPTS" -n "$CONC" --name "scb-$v" $EXTRA
+          # Problem by problem, every variant of a problem before the next problem,
+          # so a run stopped by the cap still leaves complete pairs. "none" runs
+          # with no file.
+          for task in "$TASKS"/*/; do
+            p=$(basename "$task")
+            mkdir -p "/tmp/one/$p" && cp -r "$task" "/tmp/one/$p/"
+            for v in $VARIANTS; do
+              if [ "$v" = none ]; then
+                sel=(--only __none__)  # no file matches, so only the baseline runs
+              else
+                sel=(--only "$v" --no-baseline)
+              fi
+              # shellcheck disable=SC2086
+              python -m agents_md_bench.matrix --tasks "/tmp/one/$p" --variants slopcodebench/variants "${sel[@]}" \
+                --agent "claude-code=$MODEL" -k "$ATTEMPTS" -n "$CONC" --name "scb-$p-$v" $EXTRA \
+                || echo "scb-$p-$v exited with $?"
+            done
           done
           SH
           python -m agents_md_bench.usage_guard watch --max "${{ inputs.max_usage }}" --every 120 -- bash /tmp/scb.sh
