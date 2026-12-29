@@ -68,7 +68,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: pip install -e . pyyaml
+        run: pip install -e . pyyaml uv  # the converter runs uvx
 
       - name: Build the tasks
         # shellcheck disable=SC2086
