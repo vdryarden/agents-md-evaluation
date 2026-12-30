@@ -14,6 +14,7 @@ The instruction file is written into `/app` as `CLAUDE.md` before checkpoint 1 a
 
 - `variants/flat.md`: the `isolated_utils` file. Many standalone, tested packages under `isolated_utils/`, and top-down design (write the calling function first, then the helpers).
 - `variants/cohesive.md`: the opposite. A few cohesive modules, helpers kept as private functions next to their callers, tests through the program's interface.
+- `variants/ponytail.md`: the "lazy senior dev" file, a copy of `../variants/ponytail.md` (source in `../variants/SOURCES.txt`). It says nothing about layout, so it shows how a general-purpose file compares.
 - `none` (no file) can be added in the workflow's `variants` input.
 
 ## What is measured
